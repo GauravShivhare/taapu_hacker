@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
 from taapu.adapters import get_adapters_for_profile
 from taapu.audit import AuditLogger
 from taapu.graph import CorrelationGraph
-from taapu.models import AuditEvent, PolicyConfig, Target
+from taapu.models import AuditEvent, Finding, PolicyConfig, Severity, Target
 from taapu.policy import PolicyViolationError, validate_target_scope
 
 
@@ -17,6 +19,7 @@ from taapu.policy import PolicyViolationError, validate_target_scope
 class ScanResult:
     """Result returned by Orchestrator.run_scan."""
 
+    run_id: str
     target: Target
     profile: str
     graph: CorrelationGraph
@@ -32,6 +35,37 @@ class Orchestrator:
         self.policy = policy
         self.audit = audit or AuditLogger()
 
+    @staticmethod
+    def _correlate_shirudo_shields(target: Target, graph: CorrelationGraph) -> None:
+        """Closed-loop follow-up: map high/critical CVEs to Shirudo eBPF upatch shield candidates."""
+        cve_findings = [
+            f for f in list(graph.findings.values())
+            if f.cve and f.severity in (Severity.CRITICAL, Severity.HIGH)
+        ]
+        if not cve_findings:
+            return
+        shield_items: list[Finding] = []
+        for f in cve_findings:
+            shield_items.append(
+                Finding(
+                    id=f"shield-{uuid.uuid4().hex[:8]}",
+                    tool="shirudo-correlator",
+                    category="runtime_shield",
+                    severity=Severity.INFO,
+                    title=f"Shirudo eBPF upatch candidate for {f.cve}",
+                    description=(
+                        f"High/critical vulnerability {f.cve} ({f.location or f.asset}) "
+                        "is eligible for a signed Shirudo eBPF upatch while full patching is staged."
+                    ),
+                    asset=f.asset,
+                    location=f.location,
+                    cve=f.cve,
+                    remediation="Author or pull a signed OCI upatch via Shirudo and verify TPM attestation.",
+                    metadata={"source_finding_id": f.id},
+                )
+            )
+        graph.add_findings(target, "shirudo-correlator", shield_items)
+
     def run_scan(
         self,
         raw_target: str,
@@ -43,6 +77,8 @@ class Orchestrator:
     ) -> ScanResult:
         """Validate target scope, run eligible adapters, and return correlated results."""
         target = Target.from_raw(raw_target)
+        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:6]
+
         try:
             validate_target_scope(target, self.policy, base_dir=base_dir)
         except PolicyViolationError as exc:
@@ -61,13 +97,13 @@ class Orchestrator:
                 event_type="policy_check",
                 target=raw_target,
                 status="allowed",
-                detail=f"profile={profile}, dry_run={dry_run}",
+                detail=f"run_id={run_id}, profile={profile}, dry_run={dry_run}",
             )
         )
 
         graph = CorrelationGraph()
         graph.register_target(target)
-        result = ScanResult(target=target, profile=profile, graph=graph, dry_run=dry_run)
+        result = ScanResult(run_id=run_id, target=target, profile=profile, graph=graph, dry_run=dry_run)
 
         for adapter in get_adapters_for_profile(profile):
             if not adapter.supports(target):
@@ -122,5 +158,8 @@ class Orchestrator:
                         detail=f"{adapter.name}: {exc}",
                     )
                 )
+
+        if not dry_run:
+            self._correlate_shirudo_shields(target, graph)
 
         return result

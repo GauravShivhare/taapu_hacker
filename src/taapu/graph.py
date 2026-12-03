@@ -1,4 +1,4 @@
-"""ARTEX-inspired dual Asset & Finding correlation graph with deduplication."""
+"""ARTEX-inspired dual Asset & Finding correlation graph with cross-tool deduplication."""
 
 from __future__ import annotations
 
@@ -9,11 +9,21 @@ from pathlib import Path
 from taapu.models import AssetNode, Finding, Severity, Target
 
 
+def normalize_location(location: str) -> str:
+    """Normalize local and Docker-mounted paths for consistent deduplication."""
+    loc = location.replace("\\", "/").strip()
+    for prefix in ("/workspace/", "/src/", "./"):
+        if loc.startswith(prefix):
+            loc = loc[len(prefix):]
+    return loc.lower()
+
+
 def compute_fingerprint(finding: Finding) -> str:
-    """Compute a deterministic fingerprint for cross-tool deduplication."""
+    """Compute a deterministic fingerprint for cross-tool deduplication within a category."""
     key = "|".join([
-        finding.asset.lower(),
-        finding.location.lower(),
+        finding.asset.replace("\\", "/").lower(),
+        normalize_location(finding.location),
+        finding.category.lower(),
         (finding.cve or finding.cwe or finding.title).lower(),
     ])
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
@@ -72,3 +82,16 @@ class CorrelationGraph:
             "summary": self.summary_counts(),
         }
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Path) -> CorrelationGraph:
+        """Load a previously saved CorrelationGraph from JSON."""
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        graph = cls()
+        for k, v in payload.get("assets", {}).items():
+            graph.assets[k] = AssetNode.model_validate(v)
+        for item in payload.get("findings", []):
+            finding = Finding.model_validate(item)
+            graph.findings[finding.id] = finding
+            graph._fingerprints[compute_fingerprint(finding)] = finding.id
+        return graph

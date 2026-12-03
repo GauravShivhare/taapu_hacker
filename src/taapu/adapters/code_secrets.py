@@ -18,6 +18,7 @@ class SemgrepAdapter(SecurityAdapter):
     supported_targets = (TargetKind.LOCAL_PATH,)
     binary_name = "semgrep"
     docker_image = "semgrep/semgrep:latest"
+    allowed_exit_codes = (0, 1)
 
     def run(self, target: Target, policy: PolicyConfig) -> list[Finding]:
         mode = self.resolve_execution_mode(policy)
@@ -180,6 +181,7 @@ class ClamAVAdapter(SecurityAdapter):
     supported_targets = (TargetKind.LOCAL_PATH,)
     binary_name = "clamscan"
     docker_image = "clamav/clamav:latest"
+    allowed_exit_codes = (0, 1)
 
     def run(self, target: Target, policy: PolicyConfig) -> list[Finding]:
         mode = self.resolve_execution_mode(policy)

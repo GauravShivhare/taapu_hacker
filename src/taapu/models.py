@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+_HOST_PORT_RE = re.compile(r"^[^/\\]+:\d+$")
 
 
 class Severity(str, Enum):
@@ -38,8 +41,8 @@ class Target(BaseModel):
     @classmethod
     def from_raw(cls, raw: str) -> Target:
         """Infer TargetKind from a raw target string."""
-        lowered = raw.lower()
-        if lowered.startswith(("http://", "https://")):
+        lowered = raw.lower().strip()
+        if lowered.startswith(("http://", "https://")) or _HOST_PORT_RE.match(lowered):
             return cls(raw=raw, kind=TargetKind.URL)
         if lowered.startswith(("llm://", "openai://", "ollama://")):
             return cls(raw=raw, kind=TargetKind.LLM_ENDPOINT)
@@ -55,6 +58,7 @@ class ExecutionPolicy(BaseModel):
     require_confirmation_for_network: bool = True
     default_timeout_seconds: int = 120
     max_files_for_ai_review: int = 25
+    max_ai_prompt_chars: int = 24000
     allowed_argv_prefixes: list[str] = Field(
         default_factory=lambda: [
             "semgrep",
@@ -74,6 +78,8 @@ class PolicyConfig(BaseModel):
 
     allowed_paths: list[str] = Field(default_factory=lambda: ["."])
     allowed_domains: list[str] = Field(default_factory=list)
+    allowed_images: list[str] = Field(default_factory=list)
+    allowed_llm_endpoints: list[str] = Field(default_factory=list)
     denied_targets: list[str] = Field(
         default_factory=lambda: ["C:\\Windows", "/etc", "/usr", "169.254.169.254"]
     )

@@ -10,6 +10,7 @@ from rich.table import Table
 
 from taapu.adapters import ALL_ADAPTERS, PROFILES
 from taapu.audit import AuditLogger
+from taapu.graph import CorrelationGraph
 from taapu.models import AuditEvent
 from taapu.orchestrator import Orchestrator
 from taapu.policy import PolicyViolationError, load_policy
@@ -24,7 +25,7 @@ def init(force: bool = typer.Option(False, "--force", help="Overwrite existing s
     """Initialize scope.yaml and .taapu/ workspace directory."""
     scope_path = Path("scope.yaml")
     example = Path("scope.example.yaml")
-    Path(".taapu").mkdir(exist_ok=True)
+    Path(".taapu/runs").mkdir(parents=True, exist_ok=True)
     if scope_path.exists() and not force:
         console.print("[yellow]scope.yaml already exists (use --force to overwrite).[/yellow]")
     elif example.exists():
@@ -60,7 +61,7 @@ def scan(
     dry_run: bool = typer.Option(False, "--dry-run", help="Validate scope and plan without executing tools."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Auto-approve networked adapters (for authorized targets)."),
     fmt: str = typer.Option("markdown", "--format", "-f", help="Report format: markdown, json, sarif"),
-    output: Path = typer.Option(Path(".taapu/last-report.md"), "--output", "-o", help="Output report path."),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Optional custom output report path."),
 ) -> None:
     """Run a scope-gated security scan using the selected profile."""
     policy = load_policy()
@@ -82,17 +83,62 @@ def scan(
         console.print(f"[red]Policy Blocked:[/red] {exc}")
         raise typer.Exit(code=2) from exc
 
+    run_dir = Path(".taapu/runs") / res.run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    res.graph.save(run_dir / "graph.json")
     res.graph.save(Path(".taapu/last-graph.json"))
-    write_report(res.graph, output, fmt=fmt)
+
+    ext = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif"}.get(fmt.lower(), "md")
+    run_report = run_dir / f"report.{ext}"
+    write_report(res.graph, run_report, fmt=fmt)
+    out_path = output or Path(f".taapu/last-report.{ext}")
+    write_report(res.graph, out_path, fmt=fmt)
+
     audit.log(
         AuditEvent(
             event_type="report_export",
             target=target,
             status="completed",
-            detail=f"format={fmt}, path={output}",
+            detail=f"run_id={res.run_id}, format={fmt}, path={out_path}",
         )
     )
 
-    console.print(f"[green]Scan finished[/green] | Executed: {len(res.adapters_executed)} | Skipped: {len(res.adapters_skipped)}")
+    console.print(
+        f"[green]Scan finished[/green] (run_id: [bold]{res.run_id}[/bold]) | "
+        f"Executed: {len(res.adapters_executed)} | Skipped: {len(res.adapters_skipped)}"
+    )
     console.print(f"Summary: {res.graph.summary_counts()}")
-    console.print(f"Report saved to [cyan]{output}[/cyan]")
+    console.print(f"Report saved to [cyan]{out_path}[/cyan] (archived at [cyan]{run_report}[/cyan])")
+
+
+@app.command()
+def runs() -> None:
+    """List archived scan run IDs in .taapu/runs/."""
+    runs_dir = Path(".taapu/runs")
+    if not runs_dir.exists():
+        console.print("[yellow]No scan runs recorded yet.[/yellow]")
+        return
+    entries = sorted((p.name for p in runs_dir.iterdir() if p.is_dir()), reverse=True)
+    if not entries:
+        console.print("[yellow]No scan runs recorded yet.[/yellow]")
+        return
+    for entry in entries:
+        console.print(entry)
+
+
+@app.command()
+def report(
+    run_id: str = typer.Argument(..., help="Run ID from `taapu runs` (or 'last' for latest)."),
+    fmt: str = typer.Option("markdown", "--format", "-f", help="Report format: markdown, json, sarif"),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Output file path."),
+) -> None:
+    """Render a report from an archived scan run in markdown, json, or sarif."""
+    graph_path = Path(".taapu/last-graph.json") if run_id == "last" else Path(".taapu/runs") / run_id / "graph.json"
+    if not graph_path.exists():
+        console.print(f"[red]Run not found:[/red] {graph_path}")
+        raise typer.Exit(code=1)
+    graph = CorrelationGraph.load(graph_path)
+    ext = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif"}.get(fmt.lower(), "md")
+    out_path = output or (graph_path.parent / f"report.{ext}")
+    write_report(graph, out_path, fmt=fmt)
+    console.print(f"[green]Report exported to[/green] [cyan]{out_path}[/cyan]")

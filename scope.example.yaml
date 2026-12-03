@@ -8,6 +8,14 @@ allowed_domains: []
   # Example:
   # - "staging.example.internal"
 
+allowed_images: []
+  # Example:
+  # - "ghcr.io/my-org/*"
+
+allowed_llm_endpoints: []
+  # Example:
+  # - "ollama://localhost:11434/*"
+
 denied_targets:
   - "C:\\Windows"
   - "/etc"
@@ -19,6 +27,7 @@ execution:
   require_confirmation_for_network: true
   default_timeout_seconds: 120
   max_files_for_ai_review: 25
+  max_ai_prompt_chars: 24000
   allowed_argv_prefixes:
     - "semgrep"
     - "trufflehog"
