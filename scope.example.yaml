@@ -1,0 +1,30 @@
+# Taapu Scope & Safety Policy (ARTEX-inspired)
+# Only targets matching allowlists (and not matching denied_targets) may be scanned.
+
+allowed_paths:
+  - "."
+
+allowed_domains: []
+  # Example:
+  # - "staging.example.internal"
+
+denied_targets:
+  - "C:\\Windows"
+  - "/etc"
+  - "/usr"
+  - "169.254.169.254"
+
+execution:
+  mode: "auto"  # auto | local | docker
+  require_confirmation_for_network: true
+  default_timeout_seconds: 120
+  max_files_for_ai_review: 25
+  allowed_argv_prefixes:
+    - "semgrep"
+    - "trufflehog"
+    - "trivy"
+    - "clamscan"
+    - "nuclei"
+    - "wrangler"
+    - "shirudo"
+    - "docker"

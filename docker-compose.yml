@@ -1,0 +1,32 @@
+# Optional Docker-backed scanner runners for Windows / isolated execution.
+# Usage: docker compose --profile scanners run --rm trivy fs /workspace
+
+services:
+  semgrep:
+    image: semgrep/semgrep:latest
+    profiles: ["scanners"]
+    volumes:
+      - .:/src:ro
+    working_dir: /src
+
+  trufflehog:
+    image: trufflesecurity/trufflehog:latest
+    profiles: ["scanners"]
+    volumes:
+      - .:/workspace:ro
+
+  trivy:
+    image: aquasec/trivy:latest
+    profiles: ["scanners"]
+    volumes:
+      - .:/workspace:ro
+
+  nuclei:
+    image: projectdiscovery/nuclei:latest
+    profiles: ["scanners"]
+
+  clamav:
+    image: clamav/clamav:latest
+    profiles: ["scanners"]
+    volumes:
+      - .:/workspace:ro
